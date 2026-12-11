@@ -33,6 +33,10 @@ so `index.ts` wraps `AssistantMessageComponent.prototype.updateContent` and, for
 its private `renderToken`/`render`, and adds `handleMouse`. Top-level `code`/`blockquote` tokens and `hr`-delimited sections get a zero-width
 marker on their last line, which survives wrapping; `render` strips it and draws the label there.
 
+The `updateContent` wrapper is installed at `session_start`, so it sits outside extensions that replace that method
+while loading or earlier in `session_start` (such as pi-cc-extensions' compact thinking with thinking blocks hidden,
+which builds the message itself and never calls the wrappers beneath it).
+
 Built against Pi 1.4.0. If a Pi update renames these internals, the labels just disappear; Pi keeps working.
 
 ## Releasing
