@@ -18,6 +18,7 @@ import { type Component, Markdown, type TUI, TuiAltScreen, type TuiMouseEvent, t
 import type { MarkedToken, Token } from "marked";
 import { blocksToPlain } from "./plain.ts";
 import { configuredFormat, FORMATS, type Format, isFormat, saveFormat } from "./settings.ts";
+import { wrapUpdateContent } from "./wrap.ts";
 
 type Block = Record<Format, string>;
 type Hit = { row: number; start: number; end: number; block: number };
@@ -34,8 +35,6 @@ type AssistantInternals = {
 	updateContent(...args: unknown[]): void;
 };
 
-const ORIGINAL = Symbol.for("pi-copy-button.updateContent");
-type PatchedProto = AssistantInternals & { [ORIGINAL]?: AssistantInternals["updateContent"] };
 
 // A zero-width OSC marker survives Markdown's wrapping and padding; we strip it before display.
 const mark = (i: number) => `\x1b]7799;${i}\x07`;
@@ -163,19 +162,15 @@ function decorate(raw: string[], blocks: Block[], copied: Copied | undefined, wi
 	return { lines, hits };
 }
 
-function patch(): void {
-	const proto = AssistantMessageComponent.prototype as unknown as PatchedProto;
-	const original = (proto[ORIGINAL] ??= proto.updateContent);
-	if (typeof original !== "function") return;
-	proto.updateContent = function (this: AssistantInternals, ...args: unknown[]) {
-		original.apply(this, args);
-		if (this.isStreaming) return;
-		for (const child of this.contentContainer?.children ?? []) if (child instanceof Markdown) addButtons(child);
-	};
+function patch(): () => void {
+	return wrapUpdateContent<AssistantInternals>(AssistantMessageComponent.prototype as unknown as AssistantInternals, (self) => {
+		if (self.isStreaming) return;
+		for (const child of self.contentContainer?.children ?? []) if (child instanceof Markdown) addButtons(child);
+	});
 }
 
 export default function (pi: ExtensionAPI) {
-	patch();
+	let unpatch: (() => void) | undefined;
 	pi.registerCommand("copy-format", {
 		description: "Copy raw Markdown or plain text by default (no argument toggles)",
 		getArgumentCompletions: (prefix) => FORMATS.filter((f) => f.startsWith(prefix.trim())).map((f) => ({ value: f, label: f, description: describe(f) })),
@@ -196,6 +191,9 @@ export default function (pi: ExtensionAPI) {
 		ctx = context;
 		format = chosen ?? configuredFormat(pi.getSettings());
 		if (!context.hasUI) return;
+		// Wrap here, not while loading, so the wrapper sits outside other extensions' updateContent patches.
+		unpatch?.();
+		unpatch = patch();
 		// An empty widget: its factory is the only public way to reach the TUI (for requestRender and mode).
 		context.ui.setWidget("pi-copy-button", (t) => {
 			tui = t;
